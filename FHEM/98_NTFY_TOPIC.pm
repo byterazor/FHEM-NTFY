@@ -98,7 +98,7 @@ sub NTFY_TOPIC_Apply_SSL_Verify
   {
     if (eval "require IO::Socket::SSL")
     {
-      $hash->{sslargs} = { SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER };
+      $hash->{sslargs} = { SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER() };
       return;
     }
     NTFY_TOPIC_LOG(LOG_ERROR,

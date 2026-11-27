@@ -280,7 +280,7 @@ sub NTFY_Build_SSL_Args
   {
     if (eval "require IO::Socket::SSL")
     {
-      $sslargs{SSL_verify_mode} = IO::Socket::SSL::SSL_VERIFY_PEER;
+      $sslargs{SSL_verify_mode} = IO::Socket::SSL::SSL_VERIFY_PEER();
     }
     else
     {
