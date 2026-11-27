@@ -79,9 +79,34 @@ sub NTFY_TOPIC_Initialize
   $hash->{ReadFn}     = 'NTFY_TOPIC_Read';
   $hash->{WriteFn}    = 'NTFY_TOPIC_Write';
   $hash->{AttrFn}     = 'NTFY_TOPIC_Attr';
-  $hash->{AttrList}   = $readingFnAttributes;
+  $hash->{AttrList}   = "sslVerify:0,1 " . $readingFnAttributes;
   $hash->{MatchList} = {"1:NTFY_CLIENT" => "^NTFY:.*"};
 
+}
+
+#
+# Configure TLS certificate verification for the websocket connection.
+# Verified by default; servers with a self-signed certificate have to
+# set the attribute sslVerify to 0.
+#
+sub NTFY_TOPIC_Apply_SSL_Verify
+{
+  my $hash = shift;
+  my $name = $hash->{NAME};
+
+  if (($hash->{SERVER} =~ m{^https}) && AttrVal($name, "sslVerify", 1))
+  {
+    if (eval "require IO::Socket::SSL")
+    {
+      $hash->{sslargs} = { SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER };
+      return;
+    }
+    NTFY_TOPIC_LOG(LOG_ERROR,
+                   "sslVerify is on, but IO::Socket::SSL is not installed - " .
+                   "the server certificate will NOT be verified: $@");
+  }
+
+  $hash->{sslargs} = undef;
 }
 
 sub NTFY_TOPIC_Define 
@@ -132,6 +157,10 @@ sub NTFY_TOPIC_Define
         $useSSL = 1;
     }
 
+    # verify the server certificate for TLS connections by default;
+    # servers with a self-signed certificate have to set sslVerify to 0
+    NTFY_TOPIC_Apply_SSL_Verify($hash);
+
     my $port = $useSSL == 1 ? 443 : 80;
     if ($hash->{SERVER}=~/:(\d+)/)
     {
@@ -160,6 +189,16 @@ sub NTFY_TOPIC_Define
 sub NTFY_TOPIC_Attr
 {
   my ( $cmd, $name, $aName, $aValue ) = @_;
+  my $hash = $defs{$name};
+
+  if ($aName eq "sslVerify" && $hash)
+  {
+    NTFY_TOPIC_Apply_SSL_Verify($hash);
+    # close the connection so the new setting takes effect
+    # at the next automatic reconnect
+    DevIo_CloseDev($hash) if (DevIo_IsOpen($hash));
+  }
+
   return undef;
 }
 
@@ -171,7 +210,10 @@ sub NTFY_WS_Handshake
   #DevIo_SimpleWrite( $hash, ' ', 2 );
   NTFY_TOPIC_LOG(LOG_DEBUG, "websocket connected");
 
-  readingsSingleUpdate($hash, "state", "connected", 1);
+  readingsBeginUpdate($hash);
+  readingsBulkUpdate($hash, "state", "connected");
+  readingsBulkUpdate($hash, "connectedAt", TimeFmt($$));
+  readingsEndUpdate($hash, 1);
 
   return;
 } 
@@ -189,8 +231,7 @@ sub NTFY_WS_CB
       readingsBulkUpdate($hash, "error", $error);
       readingsEndUpdate($hash,1);
 
-      NTFY_TOPIC_LOG(LOG_ERROR, "error while connecting to websocket: $error ") if $error;
-      NTFY_TOPIC_LOG(LOG_DEBUG, "websocket callback called");
+      Log3 $name, 1, "NTFY-TOPIC: websocket error: $error";
     }
     else
     {
@@ -198,6 +239,8 @@ sub NTFY_WS_CB
       readingsBulkUpdate($hash, "state", "online");
       readingsBulkUpdate($hash, "error", "none");
       readingsEndUpdate($hash,1);
+
+      Log3 $name, 4, "NTFY-TOPIC: websocket connected";
     }
 
    
@@ -240,6 +283,7 @@ sub NTFY_TOPIC_Reconnect
   if (!DevIo_IsOpen($hash))
   {
     NTFY_TOPIC_LOG(LOG_ERROR, "reconnecting websocket");
+    readingsSingleUpdate($hash, "lastReconnectAttempt", TimeFmt($$), 1);
     DevIo_OpenDev( $hash, 1, "NTFY_WS_Handshake", "NTFY_WS_CB" );
   }
 }

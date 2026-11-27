@@ -46,7 +46,7 @@ use Data::Dumper;
 
 # some module wide constansts
 my $MODULE_NAME="NTFY-CLIENT";
-my $VERSION    = '0.0.1';
+my $VERSION    = '0.0.2';
 
 use constant {
     LOG_CRITICAL        => 0,
@@ -116,8 +116,14 @@ sub NTFY_CLIENT_Initialize
   $hash->{ParseFn}    = 'NTFY_Parse';
   $hash->{DeleteFn}   = 'NTFY_Delete';
   $hash->{AttrList}   = "defaultTopic " .
-                        "defaultPriority:max,high,default,low,min "
-                        . $readingFnAttributes;
+                        "defaultPriority:max,high,default,low,min " .
+                        "sslVerify:0,1 " .
+                        "authMode:bearer,query " .
+                        "retryCount " .
+                        "failureThreshold " .
+                        "timeout " .
+                        "httpLoglevel " .
+                        $readingFnAttributes;
 
 }
 
@@ -143,6 +149,7 @@ sub NTFY_Define
     $hash->{VERSION}                = $VERSION;
     $hash->{USERNAME}               = $h->{user} || "";
     $hash->{helper}{PASSWORD}       = $h->{password};
+    $hash->{sslargs}                = NTFY_Build_SSL_Args($hash);
     $modules{NTFY_CLIENT}{defptr}{$hash->{SERVER}} = $hash;
 
     readingsSingleUpdate($hash, "state", "passive",1);
@@ -194,105 +201,310 @@ sub NTFY_newSubscription
   NTFY_Update_Subscriptions_Readings($hash);
 }
 
+#
+# publish a message to all of its topics.
+#
 sub NTFY_Publish_Msg
 {
   my $hash    = shift;
   my $msg     = shift;
 
   NTFY_LOG(LOG_DEBUG, Dumper($msg));
-  my $auth    = "";
-  if ($hash->{helper}->{PASSWORD} && length($hash->{helper}->{PASSWORD}) > 0)
-  {
-    my $token = NFTY_Calc_Auth_Token($hash->{helper}->{PASSWORD},$hash->{USERNAME});
-    if (!$token)
-    {
-      NTFY_LOG(LOG_ERROR,"Can not publish to topic without valid token");
-      return;
-    }
 
-    $auth .="?auth=" . $token; 
-  } 
-
-  
   for my $topic (@{$msg->{topics}})
   {
-    my $url     = $hash->{SERVER} ."/". $auth;
-    
-    my $message = {
-      topic     => $topic,
-      message   => $msg->{text},
-    };
-
-    if ($msg->{title})
-    {
-      $message->{title} = $msg->{title};
-    }
-
-    if ($msg->{priority})
-    {
-      $message->{priority} = int($msg->{priority});
-    }
-
-    if ($msg->{keywords})
-    {
-      $message->{tags} = $msg->{keywords};
-    }
-
-
-    NTFY_LOG(LOG_DEBUG, "Publish:" . Dumper($message));
-    my $param = {
-                    url        => $url,
-                    timeout    => 5,
-                    hash       => $hash,                                                                                 
-                    method     => "POST",
-                    data       => to_json($message),                                                                                 
-                    callback   => sub () {
-                      my ($param, $err, $data) = @_;
-                      my $hash = $param->{hash};
-                      my $name = $hash->{NAME};
-
-                      if($err ne "")
-                      {
-                        NTFY_LOG(LOG_ERROR, "Error publishing to topic ");
-                        readingsSingleUpdate($hash, "lastError", $err,1);
-                        return;
-                      }
-
-                       my $nrPublishedMessages = ReadingsVal($hash->{NAME}, "nrPublishedMessages", 0);
-                       $nrPublishedMessages++;
-
-                      readingsBeginUpdate($hash);
-                      readingsBulkUpdateIfChanged($hash, "nrPublishedMessages", $nrPublishedMessages);
-                      readingsBulkUpdateIfChanged($hash, "lastUsedTopic", join(",", @{$msg->{topics}}));
-                      readingsBulkUpdateIfChanged($hash, "lastMessageSend", $msg->{text});
-                      readingsBulkUpdateIfChanged($hash, "lastRawMessage", to_json($message));
-                      if ($msg->{priority} == PRIO_MAX)
-                      {
-                          readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "max");
-                      }
-                      elsif ($msg->{priority} == PRIO_HIGH)
-                      {
-                          readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "high");
-                      }
-                      elsif ($msg->{priority} == PRIO_DEFAULT)
-                      {
-                          readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "default");
-                      }
-                      elsif ($msg->{priority} == PRIO_LOW)
-                      {
-                          readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "low");
-                      }
-                      elsif ($msg->{priority} == PRIO_MIN)
-                      {
-                          readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "min");
-                      }
-                      readingsBulkUpdateIfChanged($hash, "lastEror", "");
-                      readingsEndUpdate($hash,1);
-
-                    }                                                                  
-                };
-         HttpUtils_NonblockingGet($param);
+    NTFY_HttpRequest($hash, $topic, $msg, 1);
   }
+}
+
+#
+# build the http headers for a publish request.
+#
+# returns a list of two values:
+#   (headerHashRef, urlSuffix)
+# on error: (undef, errorMessage)
+#
+sub NTFY_Build_Auth_Header
+{
+  my $hash = shift;
+  my $name = $hash->{NAME};
+
+  my %header = ( 'Content-Type' => 'application/json' );
+
+  my $password = $hash->{helper}->{PASSWORD};
+  if (!defined($password) || length($password) == 0)
+  {
+    # no credentials configured -> publish anonymously
+    return (\%header, "");
+  }
+
+  my $authMode = AttrVal($name, "authMode", "bearer");
+  if ($authMode eq "query")
+  {
+    # legacy mode: send the token as a url query parameter
+    my $token = NFTY_Calc_Auth_Token($password, $hash->{USERNAME});
+    if (!$token)
+    {
+      return (undef, "no valid auth token could be created");
+    }
+    return (\%header, "?auth=" . $token);
+  }
+
+  # default: send the credentials in the Authorization header
+  if (defined($hash->{USERNAME}) && length($hash->{USERNAME}) > 0)
+  {
+    # user/pass credentials -> basic auth
+    $header{'Authorization'} =
+      "Basic " . encode_base64($hash->{USERNAME} . ":" . $password, "");
+  }
+  else
+  {
+    # the password itself is an API token -> bearer auth
+    $header{'Authorization'} = "Bearer " . $password;
+  }
+
+  return (\%header, "");
+}
+
+#
+# build the sslargs for a request to the ntfy server.
+# returns a (possibly empty) hash reference for HttpUtils.
+#
+sub NTFY_Build_SSL_Args
+{
+  my $hash = shift;
+  my $name = $hash->{NAME};
+
+  my %sslargs;
+  if ($hash->{SERVER} =~ m{^https} && AttrVal($name, "sslVerify", 1))
+  {
+    if (eval "require IO::Socket::SSL")
+    {
+      $sslargs{SSL_verify_mode} = IO::Socket::SSL::SSL_VERIFY_PEER;
+    }
+    else
+    {
+      NTFY_LOG(LOG_ERROR,
+               "sslVerify is on, but IO::Socket::SSL is not installed - " .
+               "the server certificate will NOT be verified: $@");
+    }
+  }
+
+  return (\%sslargs);
+}
+
+#
+# send one publish request for one topic.
+# $attempt is the retry counter, starting at 1.
+#
+sub NTFY_HttpRequest
+{
+  my $hash    = shift;
+  my $topic   = shift;
+  my $msg     = shift;
+  my $attempt = shift;
+
+  my $name   = $hash->{NAME};
+  my $server = $hash->{SERVER};
+
+  my $url = $server;
+  $url .= "/" unless ($url =~ m{/$});
+
+  my ($header, $info) = NTFY_Build_Auth_Header($hash);
+  if (!$header)
+  {
+    # $info carries the error message
+    NTFY_LOG(LOG_ERROR, "can not publish to topic '$topic': $info");
+    readingsBeginUpdate($hash);
+    readingsBulkUpdateIfChanged($hash, "lastError",
+                                "publish to topic '$topic': $info");
+    NTFY_RegisterFailure($hash, $topic);
+    readingsEndUpdate($hash, 1);
+    return;
+  }
+  $url .= $info;
+
+  my $message = {
+    topic   => $topic,
+    message => $msg->{text},
+  };
+
+  if ($msg->{title})
+  {
+    $message->{title} = $msg->{title};
+  }
+
+  if ($msg->{priority})
+  {
+    $message->{priority} = int($msg->{priority});
+  }
+
+  if ($msg->{keywords} && @{$msg->{keywords}})
+  {
+    $message->{tags} = $msg->{keywords};
+  }
+
+  my $data = to_json($message);
+  NTFY_LOG(LOG_DEBUG, "publish to topic '$topic': $data");
+
+  my %param = (
+    url      => $url,
+    timeout  => AttrVal($name, "timeout", 5),
+    hash     => $hash,
+    method   => "POST",
+    data     => $data,
+    header   => $header,
+    sslargs  => ($hash->{sslargs} || NTFY_Build_SSL_Args($hash)),
+    hideurl  => 1,
+    callback => sub { NTFY_HandleHttpResponse($hash, $msg, $topic, $attempt, @_) },
+  );
+
+  HttpUtils_NonblockingGet(\%param);
+}
+
+#
+# callback for the publish requests.
+# verifies the http status, updates the readings and schedules a
+# retry on transient failures.
+#
+sub NTFY_HandleHttpResponse
+{
+  my ($hash, $msg, $topic, $attempt, $param, $err, $data) = @_;
+  my $name = $hash->{NAME};
+
+  # the http status code is in the param hash, not in $err.
+  # $err is empty even for 4xx/5xx responses, so the code must be
+  # checked separately.
+  my $code = $param->{code} // 0;
+
+  NTFY_LOG(AttrVal($name, "httpLoglevel", 4),
+           "HTTP response for topic '$topic' (attempt $attempt): $code" .
+           ($err ne "" ? " error: $err" : "") .
+           (defined($data) && length($data) ?
+              " body: " . substr($data, 0, 200) : ""));
+
+  # a successful publish needs both: no transport error AND a 2xx status
+  my $success = ($err eq "" && $code >= 200 && $code < 300);
+
+  readingsBeginUpdate($hash);
+  readingsBulkUpdateIfChanged($hash, "lastHttpStatus", $code);
+
+  if ($success)
+  {
+    NTFY_RegisterSuccess($hash, $msg, $data);
+  }
+  else
+  {
+    my $reason = $err ne ""
+      ? ($code ? "$err (HTTP $code)" : $err)
+      : "HTTP status $code";
+    NTFY_LOG(LOG_WARNING,
+             "publish to topic '$topic' failed (attempt $attempt): $reason");
+    readingsBulkUpdateIfChanged($hash, "lastError",
+                                "publish to topic '$topic': $reason");
+    NTFY_RegisterFailure($hash, $topic);
+  }
+
+  readingsEndUpdate($hash, 1);
+
+  unless ($success)
+  {
+    # only retry on transient failures: transport errors, 429 and 5xx.
+    # 400/401/403/404 will not succeed when the same request is repeated.
+    my $transient = ($err ne "") || ($code == 429) || ($code >= 500);
+    my $retryCount = AttrVal($name, "retryCount", 3);
+
+    if ($transient && $attempt < $retryCount)
+    {
+      my $delay = 2 ** ($attempt - 1);
+      NTFY_LOG(LOG_WARNING,
+               "retrying in ${delay}s (attempt " . ($attempt + 1) .
+               " of " . $retryCount . ")");
+      InternalTimer(gettimeofday() + $delay, sub {
+        my ($info) = @_;
+        # the device may have been deleted in the meantime
+        return unless (exists($defs{$info->{hash}->{NAME}}));
+        NTFY_HttpRequest($info->{hash}, $info->{topic}, $info->{msg},
+                         $info->{attempt});
+      }, { hash => $hash, topic => $topic, msg => $msg,
+           attempt => $attempt + 1 });
+    }
+  }
+}
+
+#
+# register a verified successful publish.
+# must be called between readingsBeginUpdate/readingsEndUpdate.
+#
+sub NTFY_RegisterSuccess
+{
+  my ($hash, $msg, $data) = @_;
+  my $name = $hash->{NAME};
+
+  my $nrPublishedMessages = ReadingsVal($name, "nrPublishedMessages", 0) + 1;
+
+  readingsBulkUpdateIfChanged($hash, "nrPublishedMessages", $nrPublishedMessages);
+  readingsBulkUpdateIfChanged($hash, "lastUsedTopic", join(",", @{$msg->{topics}}));
+  readingsBulkUpdateIfChanged($hash, "lastMessageSend", $msg->{text});
+  readingsBulkUpdateIfChanged($hash, "lastRawMessage", $data);
+  readingsBulkUpdateIfChanged($hash, "lastError", "");
+
+  my $prio = $msg->{priority};
+  if ($prio == PRIO_MAX)
+  {
+    readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "max");
+  }
+  elsif ($prio == PRIO_HIGH)
+  {
+    readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "high");
+  }
+  elsif ($prio == PRIO_DEFAULT)
+  {
+    readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "default");
+  }
+  elsif ($prio == PRIO_LOW)
+  {
+    readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "low");
+  }
+  elsif ($prio == PRIO_MIN)
+  {
+    readingsBulkUpdateIfChanged($hash, "lastUsedPriority", "min");
+  }
+
+  # reset the failure tracking once the channel works again
+  if (ReadingsVal($name, "consecutiveFailures", 0) > 0)
+  {
+    readingsBulkUpdateIfChanged($hash, "consecutiveFailures", 0);
+    readingsBulkUpdateIfChanged($hash, "state", "passive");
+  }
+
+  return;
+}
+
+#
+# register a final publish failure (not retryable or retries exhausted).
+# raises a critical alert once failureThreshold consecutive failures
+# have been reached.
+# must be called between readingsBeginUpdate/readingsEndUpdate.
+#
+sub NTFY_RegisterFailure
+{
+  my ($hash, $topic) = @_;
+  my $name = $hash->{NAME};
+
+  my $consecutiveFailures = ReadingsVal($name, "consecutiveFailures", 0) + 1;
+  my $failureThreshold = AttrVal($name, "failureThreshold", 3);
+
+  readingsBulkUpdateIfChanged($hash, "consecutiveFailures", $consecutiveFailures);
+  if ($consecutiveFailures == $failureThreshold)
+  {
+    Log3 $name, 0,
+      "NTFY-CLIENT: publishing to topic '$topic' failed " .
+      $consecutiveFailures . " times in a row - check the ntfy server";
+    readingsBulkUpdateIfChanged($hash, "state", "error");
+  }
+
+  return;
 }
 
 sub NTFY_Create_Msg_From_Arguments
@@ -425,7 +637,13 @@ sub NTFY_Attr
 {
   my ( $cmd, $name, $aName, $aValue ) = @_;
 
-  
+  # pick up changes to sslVerify so that the next request uses them
+  if ($aName eq "sslVerify" && exists($defs{$name}))
+  {
+    my $hash = $defs{$name};
+    $hash->{sslargs} = NTFY_Build_SSL_Args($hash);
+  }
+
   return undef;
 }
 
@@ -555,7 +773,10 @@ sub NTFY_Delete
         <li>! - the priority. The last mentioned priority wins. (max, high, default, low, min) </li>
         <li>* - the title of the notification. The last mentioned title wins. </li>
       </ul>
-      Everything without a prefix is considered the messages and is concatenated.
+      Everything without a prefix is considered the messages and is concatenated.<br/>
+      The server response is verified: only an HTTP 2xx status counts as a successfully
+      published message. Failures are logged and, for transient errors (timeout,
+      connection refused, HTTP 429 or 5xx), retried with exponential backoff.
     </dd>
     <dt><b>subscribe</b></dt>
     <dd>
@@ -580,6 +801,43 @@ sub NTFY_Delete
     <dd>
       Sets the default priority used if no priority is provided within the publish string. 
       Values: (max, high, default, low, min)
+    </dd>
+    <dt><b>sslVerify</b></dt>
+    <dd>
+      Verifies the TLS server certificate for HTTPS servers. <b>Enabled by default</b>.
+      If you run a self-hosted server with a self-signed certificate, set this attribute
+      to <code>0</code> to turn verification off. Note that this weakens security:
+      without certificate verification, the connection is not protected against
+      man-in-the-middle attacks.
+    </dd>
+    <dt><b>authMode</b></dt>
+    <dd>
+      How the credentials are sent to the server: <code>bearer</code> (default) sends them
+      in the <code>Authorization</code> header - <code>Basic</code> if a username is
+      configured, <code>Bearer</code> with the password as token otherwise - while
+      <code>query</code> sends them in the legacy <code>?auth=...</code> query parameter.
+    </dd>
+    <dt><b>retryCount</b></dt>
+    <dd>
+      How many times a publish is retried after a transient failure (timeout, connection
+      refused, TLS handshake failure, HTTP 429 or 5xx). Retries happen with exponential
+      backoff (1s, 2s, 4s, ...). Persistent errors such as HTTP 400/401/403/404 are never
+      retried. Default: 3.
+    </dd>
+    <dt><b>failureThreshold</b></dt>
+    <dd>
+      Once this number of consecutive publish failures is reached, a critical message is
+      written to the log and the device state changes to <code>error</code>. The counter
+      resets as soon as a publish succeeds again. Default: 3.
+    </dd>
+    <dt><b>timeout</b></dt>
+    <dd>
+      Timeout of the HTTP requests in seconds. Default: 5.
+    </dd>
+    <dt><b>httpLoglevel</b></dt>
+    <dd>
+      Log level at which the HTTP responses (status code, transport errors and the first
+      200 bytes of the response body) are logged. Default: 4.
     </dd>
   </dl>
 
