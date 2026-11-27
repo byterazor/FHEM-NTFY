@@ -348,15 +348,16 @@ sub NTFY_HttpRequest
   NTFY_LOG(LOG_DEBUG, "publish to topic '$topic': $data");
 
   my %param = (
-    url      => $url,
-    timeout  => AttrVal($name, "timeout", 5),
-    hash     => $hash,
-    method   => "POST",
-    data     => $data,
-    header   => $header,
-    sslargs  => ($hash->{sslargs} || NTFY_Build_SSL_Args($hash)),
-    hideurl  => 1,
-    callback => sub { NTFY_HandleHttpResponse($hash, $msg, $topic, $attempt, @_) },
+    url         => $url,
+    timeout     => AttrVal($name, "timeout", 5),
+    hash        => $hash,
+    method      => "POST",
+    data        => $data,
+    header      => $header,
+    httpversion => "1.1",
+    sslargs     => ($hash->{sslargs} || NTFY_Build_SSL_Args($hash)),
+    hideurl     => 1,
+    callback    => sub { NTFY_HandleHttpResponse($hash, $msg, $topic, $attempt, @_) },
   );
 
   HttpUtils_NonblockingGet(\%param);
