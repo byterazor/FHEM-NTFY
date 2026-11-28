@@ -344,6 +344,11 @@ sub NTFY_HttpRequest
     $message->{tags} = $msg->{keywords};
   }
 
+  if ($msg->{click})
+  {
+    $message->{click} = $msg->{click};
+  }
+
   my $data = to_json($message);
   NTFY_LOG(LOG_DEBUG, "publish to topic '$topic': $data");
 
@@ -519,6 +524,7 @@ sub NTFY_Create_Msg_From_Arguments
   my @keywords;
   my $text;
   my $title;
+  my $click;
   my $priority = AttrVal($name, "defaultPriority", "default");
 
   my $string=join(" ",@args);
@@ -547,6 +553,10 @@ sub NTFY_Create_Msg_From_Arguments
     elsif (substr($a,0,1) eq "*")
     {
       $title=substr($a,1,length($a));
+    }
+    elsif ($a =~ /^click=(.+)$/)
+    {
+      $click = $1;
     }
     else 
     {
@@ -604,6 +614,7 @@ sub NTFY_Create_Msg_From_Arguments
       keywords => \@keywords,
       attachments => \@attachments,
       priority => $priority,
+      click => $click,
       text => $text
   };
   
