@@ -209,7 +209,8 @@ sub NTFY_Publish_Msg
   my $hash    = shift;
   my $msg     = shift;
 
-  NTFY_LOG(LOG_DEBUG, Dumper($msg));
+  # do not dump the raw file content of local attachments into the log
+  NTFY_LOG(LOG_DEBUG, Dumper($msg)) unless defined($msg->{attachfile});
 
   for my $topic (@{$msg->{topics}})
   {
@@ -324,43 +325,72 @@ sub NTFY_HttpRequest
   }
   $url .= $info;
 
-  my $message = {
-    topic   => $topic,
-    message => $msg->{text},
-  };
-
-  if ($msg->{title})
+  my $data;
+  if (defined($msg->{attachfile}))
   {
-    $message->{title} = $msg->{title};
-  }
+    # local file attachment: the file content is sent as the raw
+    # request body, the message metadata as http headers.
+    # the body IS the attachment, so no message text can be sent.
+    $url .= $topic;
+    delete $header->{'Content-Type'};
+    $header->{'Filename'} = $msg->{attachfilename};
+    $header->{'Title'}    = $msg->{title}    if $msg->{title};
+    $header->{'Priority'} = int($msg->{priority});
+    $header->{'Tags'}     = join(" ", @{$msg->{keywords}})
+      if ($msg->{keywords} && @{$msg->{keywords}});
+    $header->{'Click'}    = $msg->{click}    if $msg->{click};
+    $header->{'Markdown'} = $msg->{markdown} if defined($msg->{markdown});
+    $header->{'Delay'}    = $msg->{delay}    if $msg->{delay};
+    $data = $msg->{attachfile};
 
-  if ($msg->{priority})
+    NTFY_LOG(LOG_DEBUG, "publish to topic '$topic' with local file " .
+                       "attachment '$msg->{attachfilename}'");
+  }
+  else
   {
-    $message->{priority} = int($msg->{priority});
-  }
+    my $message = {
+      topic   => $topic,
+      message => $msg->{text},
+    };
 
-  if ($msg->{keywords} && @{$msg->{keywords}})
-  {
-    $message->{tags} = $msg->{keywords};
-  }
+    if ($msg->{title})
+    {
+      $message->{title} = $msg->{title};
+    }
 
-  if ($msg->{click})
-  {
-    $message->{click} = $msg->{click};
-  }
+    if ($msg->{priority})
+    {
+      $message->{priority} = int($msg->{priority});
+    }
 
-  if (defined($msg->{markdown}))
-  {
-    $message->{markdown} = $msg->{markdown};
-  }
+    if ($msg->{keywords} && @{$msg->{keywords}})
+    {
+      $message->{tags} = $msg->{keywords};
+    }
 
-  if ($msg->{delay})
-  {
-    $message->{delay} = $msg->{delay};
-  }
+    if ($msg->{click})
+    {
+      $message->{click} = $msg->{click};
+    }
 
-  my $data = to_json($message);
-  NTFY_LOG(LOG_DEBUG, "publish to topic '$topic': $data");
+    if (defined($msg->{markdown}))
+    {
+      $message->{markdown} = $msg->{markdown};
+    }
+
+    if ($msg->{delay})
+    {
+      $message->{delay} = $msg->{delay};
+    }
+
+    if ($msg->{attachments} && @{$msg->{attachments}})
+    {
+      $message->{attachments} = $msg->{attachments};
+    }
+
+    $data = to_json($message);
+    NTFY_LOG(LOG_DEBUG, "publish to topic '$topic': $data");
+  }
 
   my %param = (
     url         => $url,
@@ -536,6 +566,8 @@ sub NTFY_Create_Msg_From_Arguments
   my $title;
   my $click;
   my $delay;
+  my $attachfile;
+  my $attachfilename;
   my $markdown = AttrVal($name, "defaultMarkdown", undef);
   if (defined($markdown))
   {
@@ -559,10 +591,6 @@ sub NTFY_Create_Msg_From_Arguments
     {
       push(@keywords, substr($a,1,length($a)));
     }
-    elsif (substr($a,0,1) eq "&")
-    {
-      push(@attachments, substr($a,1,length($a)));
-    }
     elsif (substr($a,0,1) eq "!")
     {
       $priority=lc(substr($a,1,length($a)));
@@ -582,6 +610,14 @@ sub NTFY_Create_Msg_From_Arguments
     elsif ($a =~ /^delay=(.+)$/)
     {
       $delay = $1;
+    }
+    elsif ($a =~ /^attach=(.+)$/)
+    {
+      push(@attachments, { url => $1 });
+    }
+    elsif ($a =~ /^attachfile=(.+)$/)
+    {
+      $attachfile = $1;
     }
     else 
     {
@@ -630,6 +666,42 @@ sub NTFY_Create_Msg_From_Arguments
     }
   }
 
+  if (defined($attachfile))
+  {
+    # read the file content once here, it is sent as the raw request
+    # body for every topic this message is published to
+    $attachfilename = $attachfile;
+    $attachfilename =~ s{.*/}{};
+
+    if (!-f $attachfile)
+    {
+      NTFY_LOG(LOG_ERROR,
+               "attachfile '$attachfile' is not a regular file, " .
+               "can not publish");
+      readingsBeginUpdate($hash);
+      readingsBulkUpdateIfChanged($hash, "lastError",
+                                  "attachfile '$attachfile' is not a regular file");
+      readingsEndUpdate($hash, 1);
+      return;
+    }
+
+    if (open(my $fh, "<:raw", $attachfile))
+    {
+      $attachfile = do { local $/; <$fh> } // "";
+      close($fh);
+    }
+    else
+    {
+      NTFY_LOG(LOG_ERROR, "can not read attachfile '$attachfile': $!, " .
+                          "can not publish");
+      readingsBeginUpdate($hash);
+      readingsBulkUpdateIfChanged($hash, "lastError",
+                                  "can not read attachfile '$attachfile': $!");
+      readingsEndUpdate($hash, 1);
+      return;
+    }
+  }
+
 
 
   my $msg = 
@@ -642,6 +714,8 @@ sub NTFY_Create_Msg_From_Arguments
       click => $click,
       markdown => $markdown,
       delay => $delay,
+      attachfile => $attachfile,
+      attachfilename => $attachfilename,
       text => $text
   };
   
