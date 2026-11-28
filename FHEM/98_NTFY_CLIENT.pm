@@ -349,6 +349,16 @@ sub NTFY_HttpRequest
     $message->{click} = $msg->{click};
   }
 
+  if (defined($msg->{markdown}))
+  {
+    $message->{markdown} = $msg->{markdown};
+  }
+
+  if ($msg->{delay})
+  {
+    $message->{delay} = $msg->{delay};
+  }
+
   my $data = to_json($message);
   NTFY_LOG(LOG_DEBUG, "publish to topic '$topic': $data");
 
@@ -525,6 +535,13 @@ sub NTFY_Create_Msg_From_Arguments
   my $text;
   my $title;
   my $click;
+  my $delay;
+  my $markdown = AttrVal($name, "defaultMarkdown", undef);
+  if (defined($markdown))
+  {
+    # normalize the attribute value to int 0/1 for the json body
+    $markdown = ($markdown eq "1" || $markdown eq "true") ? 1 : 0;
+  }
   my $priority = AttrVal($name, "defaultPriority", "default");
 
   my $string=join(" ",@args);
@@ -557,6 +574,14 @@ sub NTFY_Create_Msg_From_Arguments
     elsif ($a =~ /^click=(.+)$/)
     {
       $click = $1;
+    }
+    elsif ($a =~ /^markdown=(.+)$/)
+    {
+      $markdown = ($1 eq "true" || $1 eq "1") ? 1 : 0;
+    }
+    elsif ($a =~ /^delay=(.+)$/)
+    {
+      $delay = $1;
     }
     else 
     {
@@ -615,6 +640,8 @@ sub NTFY_Create_Msg_From_Arguments
       attachments => \@attachments,
       priority => $priority,
       click => $click,
+      markdown => $markdown,
+      delay => $delay,
       text => $text
   };
   
