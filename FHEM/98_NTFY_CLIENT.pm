@@ -6,15 +6,15 @@ NTFY_CLIENT - client for ntfy.sh based servers
 
 Copyright (C) 2024 by Dominik Meyer
 
-This program is free software: you can redistribute it and/or modify it under the terms of the 
-GNU General Public License as published by the Free Software Foundation, either version 3 of the 
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 
-This module is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even 
-the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
+This module is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 See the GNU General Public License for more details.
 
-You should have received a copy of the GNU General Public License along with this program. 
+You should have received a copy of the GNU General Public License along with this program.
 If not, see <https://www.gnu.org/licenses/>.
 
 =head1 DESCRIPTION
@@ -75,7 +75,7 @@ sub NTFY_LOG
 #
 # Function to calculate the nfty auth token from a username
 # and password/ password token
-# 
+#
 # the username is allowed to be empty ("")
 # the password/password token is mandatory
 #
@@ -96,7 +96,7 @@ sub NFTY_Calc_Auth_Token
   }
 
   my $auth=encode_base64($username.":".$password, "");
-  
+
   my $authString = encode_base64("Basic " . $auth, "");
   $authString =~ s/=//g;
 
@@ -107,8 +107,8 @@ sub NFTY_Calc_Auth_Token
 sub NTFY_CLIENT_Initialize
 {
   my ($hash) = @_;
-  
-  $hash->{Match}      = "^NTFY:.*"; 
+
+  $hash->{Match}      = "^NTFY:.*";
   $hash->{DefFn}      = 'NTFY_Define';
   $hash->{SetFn}      = 'NTFY_Set';
   $hash->{ReadFn}     = 'NTFY_Read';
@@ -127,7 +127,7 @@ sub NTFY_CLIENT_Initialize
 
 }
 
-sub NTFY_Define 
+sub NTFY_Define
 {
     my ($hash, $define) = @_;
 
@@ -186,9 +186,9 @@ sub NTFY_newSubscription
   my $topic = shift;
 
   my $newDeviceName = makeDeviceName($hash->{NAME} . "_" . $topic);
-  
+
   my $token;
-  if ($hash->{helper}->{PASSWORD}) 
+  if ($hash->{helper}->{PASSWORD})
   {
     $token= NFTY_Calc_Auth_Token($hash->{helper}->{PASSWORD},$hash->{USERNAME});
     fhem("define $newDeviceName NTFY_TOPIC " . $hash->{SERVER} . " " . $token . " " . $topic);
@@ -647,13 +647,13 @@ sub NTFY_Create_Msg_From_Arguments
     {
       push(@actions, $1);
     }
-    else 
+    else
     {
       $text .= $a . " ";
     }
   }
   chop $text if defined($text);
-  
+
   if ($priority eq "default")
       {
         $priority=PRIO_DEFAULT;
@@ -674,7 +674,7 @@ sub NTFY_Create_Msg_From_Arguments
       {
         $priority=PRIO_MIN;
       }
-      else 
+      else
       {
         $priority=PRIO_DEFAULT;
       }
@@ -775,7 +775,7 @@ sub NTFY_Create_Msg_From_Arguments
     $text = "";
   }
 
-  my $msg = 
+  my $msg =
   {
       topics => \@topics,
       title => $title,
@@ -791,14 +791,14 @@ sub NTFY_Create_Msg_From_Arguments
       actions => \@parsedActions,
       text => $text
   };
-  
+
   return $msg;
 }
 
-sub NTFY_Set 
+sub NTFY_Set
 {
     my ( $hash, $name, $cmd, @args ) = @_;
-    
+
     if ($cmd eq "publish" )
     {
         NTFY_LOG(LOG_DEBUG, "full command: " . join(' ', @args));
@@ -873,7 +873,7 @@ sub NTFY_Parse ($$)
   my $server = $1;
   my $msg = $2;
 
-  if(my $hash = $modules{NTFY_CLIENT}{defptr}{$server}) 
+  if(my $hash = $modules{NTFY_CLIENT}{defptr}{$server})
 	{
     NTFY_Update_Subscriptions_Readings($hash);
     NTFY_Process_Message($hash, $msg);
@@ -911,8 +911,8 @@ sub NTFY_Delete
   <h3>NTFY_CLIENT</h3>
   <a id="NTFY_CLIENT"></a>
   <br/>
-  NTFY_CLIENT is a module for connecting to an <a href="https://nfy.sh">ntfy.sh</a> compatible server. <br/> 
-  It supports <a href="https://nfy.sh">ntfy.sh</a> in the cloud but also self-hosted instances as long as 
+  NTFY_CLIENT is a module for connecting to an <a href="https://nfy.sh">ntfy.sh</a> compatible server. <br/>
+  It supports <a href="https://nfy.sh">ntfy.sh</a> in the cloud but also self-hosted instances as long as
   the fhem server is able to connect to it. <br/>
 
   <h4>Wiki</h4>
@@ -920,7 +920,7 @@ sub NTFY_Delete
 
   <h4>Integration with globalMSG</h4>
   This module integrates with the fhem <a href="#MSG">messaging system</a>. <br/>
-  To use it you have to set the <code>msgCmdPush</code> attribute of the 
+  To use it you have to set the <code>msgCmdPush</code> attribute of the
   <code>globalMSG</code> device to someting like <br/>
   <code>set &#37;DEVICE&#37; publish @&#37;RECIPIENT&#37; !&#37;PRIORITY&#37; *&#37;TITLE&#37; &#37;MSG&#37;</code>
   <br/>
@@ -946,7 +946,7 @@ sub NTFY_Delete
 
   <a id="NTFY_CLIENT-set"></a>
   <h4>Set</h4>
-  The module supports the following set commands 
+  The module supports the following set commands
   <dl>
     <dt><b>publish</b></dt>
     <dd>
@@ -967,11 +967,11 @@ sub NTFY_Delete
     <dt><b>subscribe</b></dt>
     <dd>
     This set command subscribes to the specified topic on the configured ntfy server.
-    For this the client adds a NTFY_TOPIC device which is responsible for the websocket 
+    For this the client adds a NTFY_TOPIC device which is responsible for the websocket
     management. Message processing is done in NTFY_CLIENT.
     </dd>
   </dl>
-  
+
   <a id="NTFY_CLIENT-get"></a>
   <h4>Get</h4>
   No get commands supported yet.
@@ -985,7 +985,7 @@ sub NTFY_Delete
     </dd>
     <dt><b>defaultPriority</b></dt>
     <dd>
-      Sets the default priority used if no priority is provided within the publish string. 
+      Sets the default priority used if no priority is provided within the publish string.
       Values: (max, high, default, low, min)
     </dd>
     <dt><b>sslVerify</b></dt>
