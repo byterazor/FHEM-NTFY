@@ -604,16 +604,19 @@ sub NTFY_Create_Msg_From_Arguments
     {
       push(@topics, substr($a,1,length($a)));
     }
-    elsif (substr($a,0,1) eq "#")
+    elsif (substr($a,0,1) eq "#" && length($a) > 1)
     {
+      # a bare # (e.g. a markdown heading split on its space) stays text
       push(@keywords, substr($a,1,length($a)));
     }
     elsif (substr($a,0,1) eq "!")
     {
       $priority=lc(substr($a,1,length($a)));
     }
-    elsif (substr($a,0,1) eq "*")
+    elsif (substr($a,0,1) eq "*" && length($a) > 1 && substr($a,1,1) ne "*"
+           && substr($a,-1) ne "*")
     {
+      # *Title is the title; *text* and **text** are markdown emphasis
       $title=substr($a,1,length($a));
     }
     elsif ($a =~ /^click=(.+)$/)
@@ -649,7 +652,7 @@ sub NTFY_Create_Msg_From_Arguments
       $text .= $a . " ";
     }
   }
-  chop $text;
+  chop $text if defined($text);
   
   if ($priority eq "default")
       {
@@ -755,7 +758,22 @@ sub NTFY_Create_Msg_From_Arguments
     @parsedActions = @parsedActions[0..2];
   }
 
-
+  if (!defined($text) && !defined($attachfile) && !@attachments)
+  {
+    NTFY_LOG(LOG_ERROR,
+             "no message text and no attachment given, can not publish");
+    readingsBeginUpdate($hash);
+    readingsBulkUpdateIfChanged($hash, "lastError",
+                                "no message text and no attachment given");
+    readingsEndUpdate($hash, 1);
+    return;
+  }
+  if (!defined($text) && !defined($attachfile))
+  {
+    # ntfy requires the message field; an empty message is fine
+    # when a url attachment carries the content
+    $text = "";
+  }
 
   my $msg = 
   {
