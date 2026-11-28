@@ -342,6 +342,10 @@ sub NTFY_HttpRequest
     $header->{'Icon'}     = $msg->{icon}     if $msg->{icon};
     $header->{'Markdown'} = $msg->{markdown} if defined($msg->{markdown});
     $header->{'Delay'}    = $msg->{delay}    if $msg->{delay};
+    $header->{'Actions'}  = join(",", map { join(":",
+                         $_->{action}{type}, $_->{action}{label},
+                         $_->{action}{value}) }
+      @{$msg->{actions}}) if ($msg->{actions} && @{$msg->{actions}});
     $data = $msg->{attachfile};
 
     NTFY_LOG(LOG_DEBUG, "publish to topic '$topic' with local file " .
@@ -377,6 +381,11 @@ sub NTFY_HttpRequest
     if ($msg->{icon})
     {
       $message->{icon} = $msg->{icon};
+    }
+
+    if ($msg->{actions} && @{$msg->{actions}})
+    {
+      $message->{actions} = $msg->{actions};
     }
 
     if (defined($msg->{markdown}))
@@ -575,6 +584,7 @@ sub NTFY_Create_Msg_From_Arguments
   my $attachfile;
   my $attachfilename;
   my $icon;
+  my @actions;
   my $markdown = AttrVal($name, "defaultMarkdown", undef);
   if (defined($markdown))
   {
@@ -629,6 +639,10 @@ sub NTFY_Create_Msg_From_Arguments
     elsif ($a =~ /^icon=(.+)$/)
     {
       $icon = $1;
+    }
+    elsif ($a =~ /^action=(.+)$/)
+    {
+      push(@actions, $1);
     }
     else 
     {
@@ -713,6 +727,34 @@ sub NTFY_Create_Msg_From_Arguments
     }
   }
 
+  my @parsedActions;
+  for my $act (@actions)
+  {
+    if ($act =~ /^(view|broadcast|http|copy):([^:]*):(.+)$/)
+    {
+      # tokens are space split, a %20 in the label is a space.
+      # grab all captures first: s/// below would reset them
+      my $type  = $1;
+      my $label = $2;
+      my $value = $3;
+      $label =~ s/%20/ /g;
+      push(@parsedActions,
+           { action => { type => $type, label => $label, value => $value } });
+    }
+    else
+    {
+      NTFY_LOG(LOG_WARNING,
+               "invalid action '$act', expected " .
+               "type:label:value (types: view, broadcast, http, copy), ignored");
+    }
+  }
+  if (@parsedActions > 3)
+  {
+    NTFY_LOG(LOG_WARNING,
+             "more than 3 actions given, only the first 3 are sent");
+    @parsedActions = @parsedActions[0..2];
+  }
+
 
 
   my $msg = 
@@ -728,6 +770,7 @@ sub NTFY_Create_Msg_From_Arguments
       attachfile => $attachfile,
       attachfilename => $attachfilename,
       icon => $icon,
+      actions => \@parsedActions,
       text => $text
   };
   
