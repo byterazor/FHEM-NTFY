@@ -339,6 +339,7 @@ sub NTFY_HttpRequest
     $header->{'Tags'}     = join(" ", @{$msg->{keywords}})
       if ($msg->{keywords} && @{$msg->{keywords}});
     $header->{'Click'}    = $msg->{click}    if $msg->{click};
+    $header->{'Icon'}     = $msg->{icon}     if $msg->{icon};
     $header->{'Markdown'} = $msg->{markdown} if defined($msg->{markdown});
     $header->{'Delay'}    = $msg->{delay}    if $msg->{delay};
     $data = $msg->{attachfile};
@@ -371,6 +372,11 @@ sub NTFY_HttpRequest
     if ($msg->{click})
     {
       $message->{click} = $msg->{click};
+    }
+
+    if ($msg->{icon})
+    {
+      $message->{icon} = $msg->{icon};
     }
 
     if (defined($msg->{markdown}))
@@ -568,6 +574,7 @@ sub NTFY_Create_Msg_From_Arguments
   my $delay;
   my $attachfile;
   my $attachfilename;
+  my $icon;
   my $markdown = AttrVal($name, "defaultMarkdown", undef);
   if (defined($markdown))
   {
@@ -618,6 +625,10 @@ sub NTFY_Create_Msg_From_Arguments
     elsif ($a =~ /^attachfile=(.+)$/)
     {
       $attachfile = $1;
+    }
+    elsif ($a =~ /^icon=(.+)$/)
+    {
+      $icon = $1;
     }
     else 
     {
@@ -716,6 +727,7 @@ sub NTFY_Create_Msg_From_Arguments
       delay => $delay,
       attachfile => $attachfile,
       attachfilename => $attachfilename,
+      icon => $icon,
       text => $text
   };
   
